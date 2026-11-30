@@ -117,6 +117,8 @@ class Wire:
         self.calls.append((method, url, kwargs))
         assert kwargs["allow_redirects"] is False
         assert kwargs["timeout"].total == 20
+        if url != MCP_URL:
+            assert "MCP-Protocol-Version" not in kwargs["headers"]
         queue = self.responses.get((method, url))
         assert queue, f"Unexpected HTTP request to {method} {url}"
         return WireRequest(queue.popleft(), kwargs)

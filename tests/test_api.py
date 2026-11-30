@@ -96,6 +96,7 @@ async def test_page_requests_and_later_order(client, wire):
     assert select_orders(result, datetime.now(UTC)).selected.number == "2"
     for _, url, request in wire.calls:
         assert url == MCP_URL
+        assert request["headers"]["MCP-Protocol-Version"] == "2025-11-25"
         rpc = request["json"]
         assert rpc["method"] == "tools/call"
         assert rpc["params"]["name"] == ORDER_TOOL

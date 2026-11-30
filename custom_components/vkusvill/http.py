@@ -12,12 +12,13 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout
 
-from .const import MCP_ORIGIN, OAUTH_ORIGIN
+from .const import MCP_ORIGIN, MCP_URL, OAUTH_ORIGIN
 
 _LOGGER = logging.getLogger(__name__)
 TIMEOUT = ClientTimeout(total=20, connect=8, sock_read=12)
 MCP_LIMIT = 4 * 1024 * 1024
 OAUTH_LIMIT = 256 * 1024
+MCP_PROTOCOL_VERSION = "2025-11-25"  # Advertised by VkusVill's initialize response.
 
 
 class VkusVillError(Exception):
@@ -172,13 +173,15 @@ class HttpClient:
         origin = f"{parsed.scheme}://{parsed.netloc}"
         if origin not in (MCP_ORIGIN, OAUTH_ORIGIN):
             raise ProtocolError("Unexpected VkusVill request origin")
-        if bearer is not None and url != f"{MCP_ORIGIN}/mcp":
+        if bearer is not None and url != MCP_URL:
             raise ProtocolError("Unexpected bearer token destination")
         if form is not None and url != f"{OAUTH_ORIGIN}/oauth2/token":
             raise ProtocolError("Unexpected OAuth credentials destination")
 
         self.cooldown.check(origin)
         headers = {"Accept": "application/json, text/event-stream" if rpc else "application/json"}
+        if rpc is not None and url == MCP_URL:
+            headers["MCP-Protocol-Version"] = MCP_PROTOCOL_VERSION
         if bearer is not None:
             headers["Authorization"] = f"Bearer {bearer}"
         operation = (
