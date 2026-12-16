@@ -2,8 +2,14 @@
 
 from collections.abc import Callable
 from datetime import datetime
+from decimal import Decimal
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorEntityDescription
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -41,6 +47,17 @@ async def async_setup_entry(
                 entry,
                 SensorEntityDescription(key="order_id", icon="mdi:pound"),
                 lambda data: data.selected.number if data.selected else None,
+            ),
+            VkusVillSensor(
+                entry,
+                SensorEntityDescription(
+                    key="order_price",
+                    icon="mdi:currency-rub",
+                    native_unit_of_measurement="RUB",
+                    state_class=SensorStateClass.MEASUREMENT,
+                    suggested_display_precision=2,
+                ),
+                lambda data: data.selected.price if data.selected else None,
             ),
             VkusVillSensor(
                 entry,
@@ -89,14 +106,14 @@ class VkusVillSensor(VkusVillEntity, SensorEntity):
         self,
         entry: VkusVillConfigEntry,
         description: SensorEntityDescription,
-        value: Callable[[OrderSnapshot], str | datetime | None],
+        value: Callable[[OrderSnapshot], str | datetime | Decimal | None],
     ) -> None:
         super().__init__(entry, "sensor", description.key)
         self.entity_description = description
         self._value = value
 
     @property
-    def native_value(self) -> str | datetime | None:
+    def native_value(self) -> str | datetime | Decimal | None:
         """Return the value, if present."""
         return self._value(self.coordinator.data)
 

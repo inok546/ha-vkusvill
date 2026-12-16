@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 
 
@@ -47,6 +48,7 @@ class Order:
     is_delivery: bool = False
     delivery_time_fields: tuple[str, ...] = ()
     lifecycle_fields: tuple[str, ...] = ()
+    price: Decimal | None = None
 
     @property
     def status(self) -> OrderStatus:

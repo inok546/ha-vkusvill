@@ -10,11 +10,18 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from aiohttp import ClientConnectorError, ClientRequest, ConnectionTimeoutError
+from homeassistant.components.sensor import SensorStateClass
 from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed_exact
+from pytest_homeassistant_custom_component.components.recorder.common import (
+    async_wait_recording_done,
+    do_adhoc_statistics,
+    statistics_during_period,
+)
 from yarl import URL
 
 from custom_components.vkusvill import models
@@ -35,6 +42,7 @@ STATUS = "sensor.vkusvill_order_status"
 CARD_STATUS = "sensor.vkusvill_order_card_status"
 STAGE = "sensor.vkusvill_order_stage"
 ORDER = "sensor.vkusvill_order_id"
+ORDER_PRICE = "sensor.vkusvill_order_price"
 ACTIVE_ID = "sensor.vkusvill_active_order_id"
 ACTIVE = "binary_sensor.vkusvill_active_order"
 LAST_ORDER = "sensor.vkusvill_last_order_created_at"
@@ -250,6 +258,55 @@ async def test_reported_delivery_sequence_drives_sensors_and_card(
         hass, coordinator.data.fetched_at + timedelta(minutes=60, seconds=1)
     )
     assert hass.states.get(CARD_STATUS).state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("recorder_db_url")
+async def test_order_price_is_recorded_as_a_measurement(hass, entry, wire, freezer, recorder_mock):
+    hour_start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    last_period = hour_start + timedelta(minutes=55)
+    hour_end = hour_start + timedelta(hours=1)
+    freezer.move_to(last_period + timedelta(seconds=1))
+
+    previous = {"id": 71, "created_at": 200, "status_name": "Успешно завершен", "price": 990}
+    current = {"id": 72, "created_at": 100, "status_name": "Сборка", "price": {"price": "520.75"}}
+    wire.orders([previous, current])
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    state = hass.states.get(ORDER_PRICE)
+    assert state.state == "520.75"
+    assert state.attributes["unit_of_measurement"] == "RUB"
+    assert state.attributes["state_class"] == SensorStateClass.MEASUREMENT
+
+    freezer.tick(timedelta(minutes=2))
+    wire.orders([previous, {**current, "price": 500.25}])
+    await entry.runtime_data.async_refresh()
+    assert hass.states.get(ORDER_PRICE).state == "500.25"
+
+    freezer.move_to(hour_end)
+    await async_wait_recording_done(hass)
+    do_adhoc_statistics(hass, start=last_period)
+    await async_wait_recording_done(hass)
+    statistics = await recorder_mock.async_add_executor_job(
+        statistics_during_period,
+        hass,
+        hour_start,
+        hour_end,
+        {ORDER_PRICE},
+        "hour",
+        None,
+        {"min", "max", "mean", "sum"},
+    )
+    [period] = statistics[ORDER_PRICE]
+    assert period["min"] == 500.25
+    assert period["max"] == 520.75
+    assert 500.25 < period["mean"] < 520.75
+    assert period.get("sum") is None
+
+    wire.orders([previous, {**current, "price": None}])
+    await entry.runtime_data.async_refresh()
+    assert hass.states.get(ORDER_PRICE).state == STATE_UNKNOWN
+    wire.status(MCP_URL, 503)
+    await entry.runtime_data.async_refresh()
+    assert hass.states.get(ORDER_PRICE).state == STATE_UNAVAILABLE
 
 
 async def test_removes_only_legacy_courier_entity(hass, entry, wire):

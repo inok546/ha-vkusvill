@@ -3,6 +3,7 @@
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from email.utils import format_datetime
 from unittest.mock import AsyncMock
 
@@ -61,6 +62,27 @@ def test_response_shapes(wrapped):
     parsed = parse_page(result, 1)
     assert parsed.items == (Order("12", "12", "Статус API", None),)
     assert parsed.has_more is False
+
+
+@pytest.mark.parametrize(
+    ("price", "expected"),
+    [
+        (0, Decimal("0")),
+        (1799.95, Decimal("1799.95")),
+        ({"price": "2199.50"}, Decimal("2199.50")),
+        (None, None),
+        (True, None),
+        (-12, None),
+        (float("inf"), None),
+        ("NaN", None),
+        ({"discount": 10}, None),
+        ("1200 RUB", None),
+        ("12345678", None),  # A synthetic numeric credential must not become a sensor state.
+    ],
+)
+def test_order_price_is_optional_and_numeric(price, expected):
+    page = parse_page({"items": [{"price": price}]}, 1, ("12345678",))
+    assert page.items[0].price == expected
 
 
 @pytest.mark.parametrize(

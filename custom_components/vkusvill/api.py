@@ -5,6 +5,7 @@ import logging
 import re
 import unicodedata
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from .const import MCP_ORIGIN, MCP_URL, ORDER_TOOL
@@ -24,6 +25,7 @@ PAGE_SIZE = 10
 MAX_PAGES = 8
 POLL_TIMEOUT = 60
 _ORDER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_PRICE = re.compile(r"[0-9]{1,32}(?:\.[0-9]{1,32})?")
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -122,6 +124,20 @@ def _created_at(value: Any) -> datetime | None:
     except ValueError, OverflowError, OSError:
         pass
     return None
+
+
+def _price(value: Any, sensitive: tuple[str, ...]) -> Decimal | None:
+    if isinstance(value, dict):
+        value = value.get("price")
+    if type(value) not in (int, float, str):
+        return None
+    text = str(value).strip()
+    if not _PRICE.fullmatch(text):
+        return None
+    price = Decimal(text)
+    if any(secret in text or secret in str(price) for secret in sensitive):
+        return None
+    return price
 
 
 # These are schema hints only. The public MCP contract does not define an ETA field.
@@ -248,6 +264,7 @@ def parse_page(envelope: dict[str, Any], rpc_id: int, sensitive: tuple[str, ...]
                 is_delivery=item.get("service") == "Доставка",
                 delivery_time_fields=_delivery_time_fields(item),
                 lifecycle_fields=_field_types(item, _LIFECYCLE_KEYS),
+                price=_price(item.get("price"), sensitive),
             )
         )
     return OrderPage(tuple(orders), has_more)
