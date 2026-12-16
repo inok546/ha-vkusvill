@@ -10,7 +10,14 @@ from time import monotonic
 from typing import Any
 from urllib.parse import urlsplit
 
-from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout
+from aiohttp import (
+    ClientConnectorError,
+    ClientError,
+    ClientResponse,
+    ClientSession,
+    ClientTimeout,
+    ConnectionTimeoutError,
+)
 
 from .const import MCP_ORIGIN, MCP_URL, OAUTH_ORIGIN
 
@@ -27,6 +34,10 @@ class VkusVillError(Exception):
 
 class ConnectionError(VkusVillError):
     """Failed to communicate with the service."""
+
+
+class RequestNotSent(ConnectionError):
+    """Establishing the connection failed before sending the request."""
 
 
 class ProtocolError(VkusVillError):
@@ -230,10 +241,15 @@ class HttpClient:
                     self.cooldown.success(origin)
                 return status, value
         except (ClientError, TimeoutError) as err:
+            failure: type[ConnectionError] = ConnectionError
+            reason = "timeout" if isinstance(err, TimeoutError) else "connection"
+            if isinstance(err, (ClientConnectorError, ConnectionTimeoutError)):
+                failure = RequestNotSent
+                reason = "connect"
             _LOGGER.debug(
                 "HTTP request failed: operation=%s, reason=%s, elapsed_ms=%.0f",
                 operation,
-                "timeout" if isinstance(err, TimeoutError) else "connection",
+                reason,
                 (monotonic() - started) * 1000,
             )
-            raise ConnectionError("Could not reach VkusVill") from None
+            raise failure("Could not reach VkusVill") from None

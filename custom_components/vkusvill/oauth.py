@@ -26,7 +26,15 @@ from .const import (
     ORDERS_SCOPE,
     REQUESTED_SCOPE,
 )
-from .http import AccessDenied, AuthError, ConnectionError, HttpClient, ProtocolError, RateLimited
+from .http import (
+    AccessDenied,
+    AuthError,
+    ConnectionError,
+    HttpClient,
+    ProtocolError,
+    RateLimited,
+    RequestNotSent,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -289,15 +297,19 @@ class TokenManager:
                 },
                 token.scope,
             )
-        except RateLimited as err:
-            if err.status in (429, None):
-                # A preflight or explicit rate-limit rejection did not issue a grant.
+        except (RequestNotSent, RateLimited) as err:
+            if isinstance(err, RequestNotSent) or err.status in (429, None):
+                # The request either never reached the token endpoint or was rate-limited.
                 await self._save_marker(
                     {"grant_id": token.grant_id, "rotation": token.rotation - 1}
                 )
                 self.blocked = False
+                _LOGGER.debug("VkusVill OAuth refresh can be retried on the next update")
+            else:
+                _LOGGER.debug("VkusVill OAuth refresh outcome uncertain: status=%s", err.status)
             raise
         except ProtocolError, ConnectionError:
+            _LOGGER.debug("VkusVill OAuth refresh outcome uncertain")
             raise AuthError("VkusVill OAuth refresh outcome is uncertain") from None
         if rotated.refresh_token == token.refresh_token:
             raise AuthError("VkusVill did not rotate the refresh token")

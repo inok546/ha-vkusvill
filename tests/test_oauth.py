@@ -8,6 +8,7 @@ from secrets import token_urlsafe
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
+from aiohttp import ServerDisconnectedError, SocketTimeoutError
 
 from custom_components.vkusvill import http_client
 from custom_components.vkusvill.api import VkusVillClient
@@ -158,11 +159,12 @@ async def test_concurrent_refresh_commits_pair_and_guards_stale_restart(
     assert len(wire.calls) == 4
 
 
-async def test_refresh_timeout_is_not_replayed(hass, entry, wire):
+@pytest.mark.parametrize("error_type", [TimeoutError, SocketTimeoutError, ServerDisconnectedError])
+async def test_refresh_does_not_replay_after_uncertain_network_error(hass, entry, wire, error_type):
     http = http_client(hass)
     manager = TokenManager(hass, entry, http)
     wire.discovery()
-    wire.add("POST", TOKEN_URL, TimeoutError())
+    wire.add("POST", TOKEN_URL, error_type())
     with pytest.raises(AuthError, match="outcome is uncertain"):
         await manager.get(rejected=Token(**entry.data[CONF_TOKEN]))
     with pytest.raises(AuthError, match="new sign-in"):

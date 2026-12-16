@@ -9,11 +9,13 @@ from secrets import token_urlsafe
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
+from aiohttp import ClientConnectorError, ClientRequest, ConnectionTimeoutError
 from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import async_fire_time_changed_exact
+from yarl import URL
 
 from custom_components.vkusvill import models
 from custom_components.vkusvill.const import (
@@ -431,6 +433,56 @@ async def test_refresh_availability_redaction_and_unload_reload(
     wire.orders([])
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert hass.states.get(STATUS).state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize("reload_entry", [False, True])
+async def test_oauth_refresh_recovers_from_connection_failure(
+    hass, entry, wire, oauth_response, caplog, reload_entry
+):
+    caplog.set_level(logging.DEBUG, logger="custom_components.vkusvill")
+    wire.orders([])
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    grant = {**entry.data[CONF_TOKEN], "refresh_after": 0}
+    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_TOKEN: grant})
+    coordinator = entry.runtime_data
+    wire.discovery()
+    failure = (
+        ClientConnectorError(
+            ClientRequest("POST", URL(TOKEN_URL)).connection_key,
+            ConnectionRefusedError(111, "private connector detail"),
+        )
+        if reload_entry
+        else ConnectionTimeoutError("private connector detail")
+    )
+    wire.add("POST", TOKEN_URL, failure)
+
+    await coordinator.async_refresh()
+
+    assert coordinator.last_error_type == "RequestNotSent"
+    assert hass.states.get(STATUS).state == STATE_UNAVAILABLE
+    assert entry.data[CONF_TOKEN] == grant
+    assert await refresh_journal(hass, entry).async_load() == {
+        "grant_id": grant["grant_id"],
+        "rotation": grant["rotation"] - 1,
+    }
+    assert "operation=oauth_token, reason=connect" in caplog.text
+    assert "private connector detail" not in caplog.text
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+    if reload_entry:
+        wire.discovery()
+    wire.json("POST", TOKEN_URL, oauth_response)
+    wire.orders([{"id": 27, "status_name": "Сборка"}])
+    if reload_entry:
+        assert await hass.config_entries.async_reload(entry.entry_id)
+    else:
+        await coordinator.async_refresh()
+
+    assert hass.states.get(STATUS).state == "Сборка"
+    assert entry.data[CONF_TOKEN]["refresh_token"] == oauth_response["refresh_token"]
+    assert entry.data[CONF_TOKEN]["rotation"] == grant["rotation"] + 1
+    assert sum(url == TOKEN_URL for _, url, _ in wire.calls) == 2
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
 
 async def test_reauth_on_forbidden_keeps_entry_and_reloads(hass, entry, wire, oauth_response):
